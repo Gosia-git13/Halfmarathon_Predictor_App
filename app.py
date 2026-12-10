@@ -1,9 +1,10 @@
-"""Half Marathon Predictor.
+"""Half-marathon Time Predictor.
 
 1. The user describes themselves in a text box.
 2. An LLM (OpenAI) extracts gender, age and 5 km time from the description into a dictionary (JSON).
 3. Langfuse logs every LLM call and the extraction quality metrics.
-4. A PyCaret model, loaded from the model/ folder in the repository, predicts the half marathon finish time.
+4. The user can check and correct the extracted data, or try a different 5 km time.
+5. A PyCaret model, loaded from the model/ folder in the repository, predicts the half marathon finish time.
 """
 import json
 import os
@@ -133,8 +134,35 @@ def format_time(seconds):
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
+def parse_time(text):
+    """'27:30' -> 1650, '27' -> 1620 (minutes only), '1:02:30' -> 3750; invalid -> None"""
+    try:
+        parts = [int(part) for part in text.strip().split(":")]
+    except ValueError:   # empty text or letters
+        return None
+    if len(parts) == 1:   # only minutes, e.g. "27"
+        parts.append(0)
+    seconds = 0
+    for part in parts:   # each step: previous unit x 60 + next unit
+        seconds = seconds * 60 + part
+    return seconds
+
+
+def predict_finish_time(model, gender, age, time_5km_seconds):
+    # Column names and values must match those used when training the model
+    runner = pd.DataFrame([{
+        "gender": GENDER_TO_MODEL[gender],
+        "age": age,
+        "5km_time": time_5km_seconds,
+    }])
+    return predict_model(model, data=runner, verbose=False)["prediction_label"].iloc[0]
+
+
 # --- User interface ----------------------------------------------------------
-st.title("🏃 Half Marathon Predictor")
+MIN_5KM, MAX_5KM = 10 * 60, 60 * 60   # accepted 5 km time range: 10-60 minutes
+MIN_AGE, MAX_AGE = 10, 100            # accepted age range
+
+st.title("🏃 Half-marathon Time Predictor")
 st.caption("An AI-powered tool")
 
 st.write("Want to know how long it will take you to run a half marathon?")
@@ -142,6 +170,7 @@ st.markdown("""
 1. Introduce yourself and tell us your **gender**, **age** and **5 km time**.
 2. Click **"Estimate my time"**.
 3. The AI model will read the data from your description and estimate your finish time.
+4. Check the data below and correct it if needed, or try a different 5 km time.
 """)
 st.caption("The estimate is based on about 18,000 results from the Wrocław Half Marathon (2023–2024). "
            "The typical difference between the estimate and the actual result is about 5 minutes.")
@@ -150,29 +179,50 @@ text = st.text_area("Tell us about yourself",
                     placeholder="E.g. Hi, I'm Anna, I'm 34 and I ran 5 km in 27 minutes.")
 
 if st.button("Estimate my time", type="primary"):
-    with st.spinner("Analyzing your description..."):
-        model, model_info = get_model()
-        data, missing = extract_data(text, model_info)
-        langfuse_client.flush()   # sends the data to Langfuse right away
+    if not text.strip():
+        st.warning("Please tell us about yourself first.")
+    else:
+        with st.spinner("Analyzing your description..."):
+            model, model_info = get_model()
+            data, missing = extract_data(text, model_info)
+            langfuse_client.flush()   # sends the data to Langfuse right away
 
-    with st.expander("What I understood from your description"):
-        gender = {"M": "male", "F": "female"}.get(data.get("gender"), "—")
+        # Streamlit re-runs the whole script after every click or change.
+        # session_state keeps values between re-runs; the widget keys below read them as starting values.
         age = data.get("age")
         time_5km = data.get("time_5km_seconds")
-        st.write(f"- **Gender:** {gender}")
-        st.write(f"- **Age:** {age if age is not None else '—'}")
-        st.write(f"- **5 km time:** {format_time(time_5km) if time_5km is not None else '—'}")
+        st.session_state["gender"] = data.get("gender")
+        st.session_state["age"] = age if age is not None and MIN_AGE <= age <= MAX_AGE else None
+        st.session_state["time_5km"] = format_time(time_5km) if time_5km else ""
+        st.session_state["extracted"] = True
+
+# Editable data: shown after the first estimate and kept when the user changes a field
+if st.session_state.get("extracted"):
+    st.subheader("Your data")
+    st.caption("This is what the AI read from your description. Correct it if needed, "
+               "or try a different 5 km time - the estimate updates right away.")
+
+    col_gender, col_age, col_time = st.columns(3)
+    gender = col_gender.selectbox("Gender", options=["M", "F"], key="gender",
+                                  format_func=lambda g: {"M": "male", "F": "female"}[g],
+                                  placeholder="Select...")
+    age = col_age.number_input("Age", min_value=MIN_AGE, max_value=MAX_AGE, step=1, key="age",
+                               placeholder="e.g. 34")
+    time_text = col_time.text_input("5 km time (mm:ss)", key="time_5km", placeholder="e.g. 27:30")
+    time_5km = parse_time(time_text)
+
+    missing = [label for label, value in [("gender", gender), ("age", age), ("5 km time", time_text.strip())]
+               if not value]
 
     if missing:
-        st.warning(f"Some data is missing: **{', '.join(missing)}**. Please complete your description and try again.")
+        st.warning(f"Please fill in: **{', '.join(missing)}**.")
+    elif time_5km is None:
+        st.error("Please enter the 5 km time as minutes and seconds, e.g. 27:30.")
+    elif not MIN_5KM <= time_5km <= MAX_5KM:
+        st.error("Please enter a 5 km time between 10:00 and 60:00.")
     else:
-        # Column names and values must match those used when training the model
-        runner = pd.DataFrame([{
-            "gender": GENDER_TO_MODEL[data["gender"]],
-            "age": data["age"],
-            "5km_time": data["time_5km_seconds"],
-        }])
-        prediction = predict_model(model, data=runner, verbose=False)["prediction_label"].iloc[0]
+        model, model_info = get_model()   # cached: loaded only once
+        prediction = predict_finish_time(model, gender, age, time_5km)
 
         st.metric("Predicted finish time", format_time(prediction))
         st.info("The model was trained on 5 km split times from the half marathon itself. If you entered "
