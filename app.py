@@ -6,10 +6,11 @@
 4. Model PyCaret, pobrany z Digital Ocean Spaces, przewiduje czas półmaratonu.
 """
 import json
+import os
+from pathlib import Path
 from datetime import date
 from typing import Any
 
-import boto3
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
@@ -21,8 +22,6 @@ from pycaret.regression import load_model, predict_model
 load_dotenv()   # wczytuje klucze z pliku .env
 
 # --- Ustawienia -------------------------------------------------------------
-BUCKET_NAME = "gotoitgosia13"
-MODEL_PREFIX = "halfmarathon/models/"    # tu notebook zapisuje kolejne wersje modelu i latest.json
 LOCAL_MODEL_NAME = "halfmarathon_model"  # PyCaret sam dopisuje .pkl
 LLM_MODEL = "gpt-4o-mini"                # model OpenAI, który wyłuskuje dane z tekstu
 
@@ -70,19 +69,16 @@ openai_client = OpenAI()   # klucz bierze z OPENAI_API_KEY w .env
 langfuse_client = get_client()   # klucze i adres bierze z LANGFUSE_* w .env
 
 
-# --- Model z Digital Ocean Spaces --------------------------------------------
-@st.cache_resource(ttl=3600)   # wczytuje model raz i trzyma w pamięci; co godzinę sprawdza, czy jest nowsza wersja
+# --- Model z repozytorium ----------------------------------------------------
+MODEL_DIR = Path(__file__).parent / "model"   # folder model/ obok app.py, niezależnie od tego, skąd uruchamiamy
+@st.cache_resource   # wczytuje model raz; nowa wersja = nowy commit, a restart aplikacji czyści pamięć
 def get_model():
-    s3 = boto3.client("s3")   # klucze i adres Spaces bierze z .env (tak jak w notebooku)
-
-    # 1. latest.json mówi, która wersja modelu jest aktualna
-    latest = json.loads(s3.get_object(Bucket=BUCKET_NAME, Key=f"{MODEL_PREFIX}latest.json")["Body"].read())
+    # 1. latest.json mówi, która wersja modelu leży w repo
+    latest = json.loads((MODEL_DIR / "latest.json").read_text())
     version = latest["version"]
 
-    # 2. pobranie i wczytanie tej wersji
-    s3.download_file(Bucket=BUCKET_NAME, Key=f"{MODEL_PREFIX}{version}/{LOCAL_MODEL_NAME}.pkl",
-                     Filename=f"{LOCAL_MODEL_NAME}.pkl")
-    model: Any = load_model(LOCAL_MODEL_NAME)   # Any: edytor nie zna dokładnego typu pipeline'u PyCaret
+    # 2. wczytanie modelu z pliku (PyCaret sam dopisuje .pkl)
+    model: Any = load_model(str(MODEL_DIR / LOCAL_MODEL_NAME))   # Any: edytor nie zna dokładnego typu pipeline'u PyCaret
 
     # 3. nazwa modelu = ostatni krok pipeline'u PyCaret (np. HuberRegressor)
     model_info = {"model_name": type(model.steps[-1][1]).__name__, "model_version": version}
@@ -93,7 +89,8 @@ def get_model():
 @observe(name="extract-runner-data")   # cała funkcja = jeden trace w Langfuse
 def extract_data(text, model_info):
     # Nazwa i wersja modelu zapisane przy trace - w Langfuse widać, który model obsłużył zapytanie
-    langfuse_client.update_current_span(metadata=model_info)
+    langfuse_client.update_current_span(
+        metadata={**model_info, "host": os.getenv("APP_HOST", "local")})
 
     response = openai_client.chat.completions.create(
         model=LLM_MODEL,

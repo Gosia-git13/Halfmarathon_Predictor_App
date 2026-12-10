@@ -15,3 +15,5 @@ models/
 *.csv
 *.pkl
 *.log
+backup_spaces.py
+ver_DigitalOcean/

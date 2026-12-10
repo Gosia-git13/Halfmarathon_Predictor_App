@@ -7,5 +7,4 @@ streamlit==1.43.2
 openai==1.107.1
 langfuse==5.2.0
 protobuf==5.29.6
-boto3==1.43.117
 python-dotenv==1.2.4
