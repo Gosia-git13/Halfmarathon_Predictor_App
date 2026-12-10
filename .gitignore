@@ -14,6 +14,7 @@ dev/
 models/
 *.csv
 *.pkl
+!model/halfmarathon_model.pkl
 *.log
 backup_spaces.py
 ver_DigitalOcean/
