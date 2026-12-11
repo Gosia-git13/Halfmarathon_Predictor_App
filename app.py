@@ -21,8 +21,8 @@ from openai import OpenAI
 from pycaret.regression import load_model, predict_model
 
 st.set_page_config(
+    page_icon=":runner:",
     page_title="Half-marathon Time Predictor",
-    page_icon="🏃",
 )
 
 load_dotenv()   # loads the keys from the .env file

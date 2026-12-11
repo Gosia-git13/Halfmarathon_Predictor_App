@@ -1,4 +1,4 @@
-# Half-marathon Time Predictor
+# ⏱️ Half-marathon Time Predictor
 
 A Streamlit app that estimates your half-marathon finish time from a short description of yourself.
 
@@ -54,3 +54,7 @@ Requires Python 3.11.
 ## Limitations
 
 The model was trained on 5 km split times from the half marathon itself. A time from a separate 5 km race is usually faster, so the prediction may be too optimistic.
+
+---
+
+Built as part of the *Data Scientist with AI* course.
