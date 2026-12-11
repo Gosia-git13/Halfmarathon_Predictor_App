@@ -20,6 +20,11 @@ from langfuse import get_client, observe
 from openai import OpenAI
 from pycaret.regression import load_model, predict_model
 
+st.set_page_config(
+    page_title="Half-marathon Time Predictor",
+    page_icon="🏃",
+)
+
 load_dotenv()   # loads the keys from the .env file
 
 # --- Settings ----------------------------------------------------------------
